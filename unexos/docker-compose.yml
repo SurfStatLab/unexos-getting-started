@@ -181,7 +181,8 @@ services:
     networks:
       - inflow_net
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8529/_api/version || exit 1"]
+      # Official arangodb image has wget, not curl. Unauthenticated readiness probe.
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8529/_admin/server/availability || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
