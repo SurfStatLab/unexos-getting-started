@@ -1,0 +1,200 @@
+# Unexos — appliance + ArangoDB on inflow_net.
+#
+# The unexos image (mehdishokohi/unexos) bakes the panel (Vue), the API (Go), BI
+# (Superset, synchronous — no Redis/Celery), internal PostgreSQL, and nginx behind
+# one origin. ArangoDB 3.11.14 Community (Apache 2.0) runs as a sibling service for
+# entity relationship edges (graph.relation.*). The installer pulls published images;
+# nothing to build here.
+#
+# One volume on unexos holds Postgres (unexos + superset DBs), Superset cache, and TLS.
+# Arango has its own volume. Pin Arango 3.11.x — 3.12+ Community is not embeddable.
+#
+# Unexos runs as a FloMorphic plugin, so this stack joins the shared external
+# `inflow_net` network to reach FloMorphic (flomorphic:8025) and Infra (NATS on
+# :4222, the licence API on :8022) by name. install.sh creates that network and captures
+# FloMorphic's shared secret for you; by hand:
+#
+#   docker network create inflow_net        # if it doesn't exist yet
+#   cp .env.example .env                     # set SUPERSET_SECRET_KEY + the FloMorphic bits
+#   docker compose up -d
+#   open http://localhost:8080
+#
+name: unexos
+
+services:
+  unexos:
+    image: ${UNEXOS_IMAGE:-mehdishokohi/unexos:latest}
+    container_name: unexos
+    restart: unless-stopped
+    # Real PID 1 for a multi-process container (supervisord fans out to postgres,
+    # superset, the API and nginx): tini reaps zombies and forwards signals so
+    # `docker stop` reaches every child.
+    init: true
+    stop_grace_period: 20s
+    environment:
+      # ── identity / TLS ────────────────────────────────────────────────────
+      # Hostname this instance is reached at (baked into the self-signed cert SAN
+      # Superset uses on :443 inside the container).
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+
+      # ── Superset ──────────────────────────────────────────────────────────
+      # REQUIRED — a real random key (openssl rand -base64 42). The installer
+      # generates one. Rotating it invalidates existing Superset sessions.
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?set SUPERSET_SECRET_KEY in .env}
+      # The Superset admin, created on first boot. The API self-configures its
+      # Superset connection from these same credentials — no one types them in.
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASS: ${ADMIN_PASS:-admin}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@unexos.local}
+      # Load Superset's example datasets on first boot (needs internet). Off by
+      # default; also loadable on demand from the panel's Settings → Demo data.
+      LOAD_EXAMPLES: ${LOAD_EXAMPLES:-false}
+
+      # ── Unexos backend ───────────────────────────────────────────────────
+      # Keys the encryption of stored secrets — set a real value in production.
+      UNEXOS_APP_SECRET: ${UNEXOS_APP_SECRET:?set UNEXOS_APP_SECRET in .env}
+      # Password for the internal `unexos` Postgres role (created on first boot).
+      UNEXOS_DB_PASS: ${UNEXOS_DB_PASS:-unexos}
+      # Browser origins allowed to call the API. The panel and /api share one
+      # origin (the same nginx), so nothing cross-origin happens by default and
+      # this stays empty. Name an origin only when the panel is served from
+      # somewhere else, e.g. a dev front: http://localhost:5173 (comma-separated
+      # for several). "*" cannot work — the session is a cookie, so the API sends
+      # Access-Control-Allow-Credentials, which browsers reject with a wildcard.
+      UNEXOS_CORS_ORIGINS: ${UNEXOS_CORS_ORIGINS:-}
+
+      # ── Access control ───────────────────────────────────────────────────
+      # The first administrator, created ONLY when the users table is empty.
+      # install.sh mints this password, prints it in its own summary and leaves
+      # it in this directory's .env, so there is nothing to dig out of the
+      # container log. Left unset, the API generates one and logs it once
+      # instead — the fallback for a hand-written compose.
+      #
+      # _TEMPORARY says whether this is a credential or a password: 1 flags the
+      # account must-change-password, so the value above stops working the
+      # moment someone signs in. Set it to 0 only for a password the operator
+      # chose and intends to keep.
+      #
+      # An appliance that already has users ignores all of these — leaving them
+      # set across a restart cannot resurrect a deleted account or reset a
+      # changed password.
+      UNEXOS_ADMIN_USER: ${UNEXOS_ADMIN_USER:-admin}
+      UNEXOS_ADMIN_PASSWORD: ${UNEXOS_ADMIN_PASSWORD:-}
+      UNEXOS_ADMIN_EMAIL: ${UNEXOS_ADMIN_EMAIL:-}
+      UNEXOS_ADMIN_PASSWORD_TEMPORARY: ${UNEXOS_ADMIN_PASSWORD_TEMPORARY:-1}
+      # The session cookie is marked Secure by default, so browsers only send
+      # it over HTTPS. nginx inside the container serves the panel over plain
+      # HTTP on the published port, so a localhost trial needs this off; put a
+      # TLS terminator in front and set it back to true for anything real.
+      UNEXOS_COOKIE_SECURE: ${UNEXOS_COOKIE_SECURE:-false}
+
+      # ── FloMorphic wiring (Unexos runs as a FloMorphic plugin) ───────────
+      # The API base as reached over inflow_net, and the shared secret (matches
+      # FloMorphic's API_JWT_SECRET / INFLOW_INFRA_JWT_SECRET). install.sh fills
+      # these in from the FloMorphic instance.
+      #
+      # These three are only the DEFAULT: whatever is saved in the panel (Settings
+      # -> Connect FloMorphic -> FloMorphic API) is stored in the database, wins
+      # over them, and survives a container recreate. So leaving them empty is fine
+      # — "Connect FloMorphic" then asks for the address instead of staying dark.
+      #
+      # Note that changing them here needs `docker compose up -d` (a recreate):
+      # `docker compose restart` reuses the container's existing environment, and
+      # these values are read once at startup.
+      FLOMORPHIC_URL: ${FLOMORPHIC_URL:-}
+      FLOMORPHIC_JWT_SECRET: ${FLOMORPHIC_JWT_SECRET:-}
+      # Where the FloMorphic WEB APP answers in a BROWSER — not an address this
+      # container calls. It is what Unexos's own pages link a flow, a run, a
+      # context document or a settings profile to, so an operator reading an
+      # outcome here can open the flow that produced it there.
+      #
+      # So it is not FLOMORPHIC_URL: that is FloMorphic's container name on
+      # inflow_net, which no browser can resolve. This is the port FloMorphic's
+      # compose publishes on the Docker host (FLOMORPHIC_PORT, default 8088), or
+      # the public host name if something fronts it.
+      #
+      # Left empty it defaults to http://localhost:8088 — right when the browser
+      # runs on this Docker host. Settings -> "FloMorphic web app" overrides it
+      # from the panel, stored in the database, no recreate needed.
+      FLOMORPHIC_PANEL_URL: ${FLOMORPHIC_PANEL_URL:-}
+      # Infra host for NATS (:4222) + the licence API (:8022). On inflow_net this is the
+      # Infra container name; for an infra running on the host it is the Docker
+      # gateway, never localhost (which, in here, is this container).
+      INFRA_HOST: ${INFRA_HOST:-inflow-infra}
+
+      # ── ArangoDB (entity relationship graph) ──────────────────────────────
+      ARANGO_URL: http://arangodb:8529
+      ARANGO_DB: ${ARANGO_DB:-unexos}
+      ARANGO_USER: ${ARANGO_USER:-root}
+      ARANGO_PASSWORD: ${ARANGO_ROOT_PASSWORD:?set ARANGO_ROOT_PASSWORD in .env}
+
+    depends_on:
+      arangodb:
+        condition: service_healthy
+
+    volumes:
+      # All persistent state: the Postgres cluster (unexos + superset DBs),
+      # Superset's filesystem cache, the generated TLS cert, and control state.
+      - unexos-state:/var/lib/superset
+
+    ports:
+      # The Unexos panel — everything the browser needs, via nginx.
+      - "${UNEXOS_PORT:-8080}:80"
+      # Superset's own UI, published directly for operators/admins. Defaults to
+      # 8090 so it never collides with FloMorphic's canvas on 8088.
+      - "${SUPERSET_PORT:-8090}:8088"
+
+    networks:
+      - inflow_net
+
+    # Make the host reachable by name from inside the container. On Linux
+    # `host.docker.internal` is NOT created automatically — this line injects it
+    # (resolves to the Docker host gateway). Needed when FloMorphic / Infra run on
+    # the host rather than as containers on inflow_net. Then set, e.g.:
+    #   FLOMORPHIC_URL=http://host.docker.internal:8025
+    #   INFRA_HOST=host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    healthcheck:
+      # The panel nginx proxies /healthz to the Go API; green once the API is up.
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/healthz"]
+      # First boot migrates the Superset metadata DB and creates the admin before
+      # the API starts, so give it room.
+      start_period: 120s
+      start_interval: 5s
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  arangodb:
+    image: arangodb:3.11.14
+    container_name: unexos-arangodb
+    restart: unless-stopped
+    ports:
+      - "${ARANGO_PORT:-8529}:8529"
+    environment:
+      ARANGO_ROOT_PASSWORD: ${ARANGO_ROOT_PASSWORD:?set ARANGO_ROOT_PASSWORD in .env}
+    volumes:
+      - unexos-arango-data:/var/lib/arangodb3
+      - unexos-arango-apps:/var/lib/arangodb3-apps
+    networks:
+      - inflow_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8529/_api/version || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  unexos-state:
+  unexos-arango-data:
+  unexos-arango-apps:
+
+networks:
+  # Shared, externally-managed network (fixed name, no compose project prefix) so
+  # this stack lands on the same network as FloMorphic and Infra:
+  #   docker network create inflow_net
+  inflow_net:
+    external: true
