@@ -350,17 +350,36 @@ Unexos ships as **one image on a permanent base image**:
 | Image | Contents | Cadence |
 | --- | --- | --- |
 | **`mehdishokohi/surfstat-base`** | PostgreSQL · Superset (gunicorn, synchronous — **no Redis/Celery**) · nginx · supervisord | Rebuilt only when Superset or the base plumbing changes (`BASE_VERSION`) |
-| **`mehdishokohi/unexos`** | `FROM surfstat-base` + the `unexos-api` Go backend + the compiled `unexos-wapp` panel + the nginx front door | Every product release (`VERSION`) |
+| **`mehdishokohi/unexos`** | `FROM surfstat-base` + `unexos-api` + `inflow-app-gateway` + the compiled `unexos-wapp` panel + nginx (`/api`, `/app-gateway`) | Every product release (`VERSION`) |
 
 Everything runs in **one container**, supervised by supervisord, behind a single
 origin:
 
 ```
-:80   nginx ──► /         unexos-wapp (Vue SPA)
-              └► /api      unexos-api (Go)  ─┐
+:80   nginx ──► /              unexos-wapp (Vue SPA)
+              ├► /api          unexos-api (Go)  ─┐
+              └► /app-gateway  inflow-app-gateway (Go, SQLite on volume)
 :8088 (→ host :8090)  Superset (gunicorn)     │  one PostgreSQL, two databases:
                         └──────────────────────┴─►  unexos  +  superset
 ```
+
+### Apps (front + FloMorphic flows)
+
+**Apps** in the panel talk to **inflow-app-gateway** (`/app-gateway`). FloMorphic
+holds business logic; the gateway publishes fronts and flow short URLs; Unexos
+registers them. How to make and use an app:
+
+| Resource | Where |
+|----------|--------|
+| In-panel help | **Apps** → Help links (tutorial, manual, Vue front, playground) |
+| Docs hub | `/app-gateway/docs` |
+| Playground | `/app-gateway/playground` |
+| Project index | [`unexos-api/docs/apps.md`](../unexos-api/docs/apps.md) |
+| Canonical manuals | sibling [`inflow-app-gateway/docs/`](https://github.com/Inflowenger/inflow-app-gateway/tree/main/docs) |
+
+**MCP:** Unexos exposes Streamable HTTP at **`/mcp`** (apps via App Gateway +
+charts/dashboards). Pair with FloMorphic MCP for `flo_*` flow design. See
+[`unexos-api/docs/mcp.md`](../unexos-api/docs/mcp.md).
 
 - **One PostgreSQL** holds both the `unexos` database (the backend's charts,
   dashboards, settings, records/cases) and Superset's `superset` metadata database
@@ -376,8 +395,15 @@ All state lives in one named volume (`unexos-state` → `/var/lib/superset`).
 
 ## Building & publishing (maintainers)
 
-The `Makefile` builds and pushes both images from the sibling `unexos-api` /
-`unexos-wapp` checkouts (Docker Hub namespace `mehdishokohi`):
+The `Makefile` builds and pushes both images from sibling checkouts at the
+UnexosProject root: `unexos-api`, `unexos-wapp`, and `inflow-app-gateway`
+(Docker Hub namespace `mehdishokohi`). The gateway must live **inside** that
+build context (a real directory or clone — not a symlink that jumps outside the
+tree; Docker cannot COPY it). Example from the UnexosProject root:
+
+```bash
+git clone https://github.com/Inflowenger/inflow-app-gateway.git inflow-app-gateway
+```
 
 ```bash
 make base-build           # build surfstat-base:local (host arch)
