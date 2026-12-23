@@ -365,17 +365,30 @@ origin:
 
 ### Apps (front + FloMorphic flows)
 
-**Apps** in the panel talk to **inflow-app-gateway** (`/app-gateway`). FloMorphic
-holds business logic; the gateway publishes fronts and flow short URLs; Unexos
-registers them. How to make and use an app:
+**Apps** in the panel talk to **inflow-app-gateway** under the **`/app-gateway`**
+prefix on the same origin. FloMorphic holds business logic; the gateway publishes
+fronts and flow short URLs; Unexos registers them.
+
+That prefix is the same in **local panel dev** (Vite proxies `/app-gateway` →
+`:8095`) and **Docker prod** (nginx strips `/app-gateway` and forwards to the
+in-container gateway on `127.0.0.1:8095`). Always open gateway UIs and fronts
+through the prefix on the panel origin:
 
 | Resource | Where |
 |----------|--------|
 | In-panel help | **Apps** → Help links (tutorial, manual, Vue front, playground) |
 | Docs hub | `/app-gateway/docs` |
 | Playground | `/app-gateway/playground` |
+| Gateway health | `/app-gateway/healthz` (JSON) — not `/healthz` |
+| App front | `/app-gateway/a/{slug}/` |
 | Project index | [`unexos-api/docs/apps.md`](../unexos-api/docs/apps.md) |
 | Canonical manuals | sibling [`inflow-app-gateway/docs/`](https://github.com/Inflowenger/inflow-app-gateway/tree/main/docs) |
+
+**Do not** open bare `/playground`, `/docs`, or the gateway’s `/healthz` on the
+Unexos panel host. Those paths are not Vue routes; the SPA catch-all sends the
+browser to **Dashboards**. Panel `/healthz` is **unexos-api** liveness only
+(see `docker/unexos/nginx-unexos.conf`). Direct gateway access during gateway
+development alone remains `http://127.0.0.1:8095/docs` and `/playground`.
 
 **MCP:** Unexos exposes Streamable HTTP at **`/mcp`** (apps via App Gateway +
 charts/dashboards). Pair with FloMorphic MCP for `flo_*` flow design. See

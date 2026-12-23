@@ -3,13 +3,16 @@
 # unexos — the product image: the whole appliance in one container.
 #
 # Built FROM surfstat-base (postgres + superset + nginx + supervisord),
-# this stage only adds the fast-moving parts — the unexos-api Go binary and the
-# compiled unexos-wapp Vue panel — plus the nginx panel front door and the
-# supervisor programs that start the API and provision its database. Nothing here
+# this stage only adds the fast-moving parts — the unexos-api Go binary,
+# inflow-app-gateway, and the compiled unexos-wapp Vue panel — plus the nginx
+# panel front door and the supervisor programs that start the API and provision
+# its database. Nothing here
 # rebuilds Superset, so product releases are quick.
 #
-# BUILD CONTEXT is the UnexosProject root (the parent of getting-started), so the
-# sibling source checkouts are available to COPY. The Makefile sets this up:
+# BUILD CONTEXT is the UnexosProject root (the parent of getting-started); unexos-api
+# and unexos-wapp are COPYed from there. inflow-app-gateway may be a named context
+# (Makefile passes --build-context app-gateway=…) when it is not a sibling directory.
+# The Makefile sets this up:
 #   make build                         # host arch, as unexos:local
 #   make release VERSION=v0.1.0        # multi-arch, pushed
 #
@@ -41,12 +44,24 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     -ldflags="-s -w -X github.com/Inflowenger/governdata-api/internal/version.Version=${VERSION}" \
     -o /out/unexos-api ./cmd/api
 
+# ── App Gateway (static Go binary, SQLite via modernc — no cgo) ───────────────
+FROM golang:1.27 AS app-gateway-build
+ARG GOPROXY=https://goproxy.cn,direct
+WORKDIR /src
+COPY --from=app-gateway go.mod go.sum ./
+RUN go mod download
+COPY --from=app-gateway . ./
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" \
+    -o /out/inflow-app-gateway ./cmd/api
+
 # ── the panel (Vue, built to static assets) ───────────────────────────────────
 # Same-origin: VITE_UNEXOS_API_URL=/ makes every backend call relative, so the
-# nginx panel config proxies /api and there is no baked-in backend host. The
-# Superset URL is only a Settings prefill (the backend owns the real connection).
+# nginx panel config proxies /api and there is no baked-in backend host.
+# VITE_APP_GATEWAY_URL=/app-gateway matches nginx's /app-gateway/ proxy (dev uses
+# the Vite proxy at the same path). The Superset URL is only a Settings prefill.
 FROM node:22-alpine AS wapp-build
 ARG VITE_UNEXOS_API_URL=/
+ARG VITE_APP_GATEWAY_URL=/app-gateway
 ARG VITE_SUPERSET_URL=
 ARG VERSION
 ENV CI=true
@@ -56,10 +71,10 @@ COPY unexos-wapp/package.json unexos-wapp/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY unexos-wapp/ ./
 # check:i18n is dev-gate; appliance images typecheck + bundle only until locale parity is green.
-RUN VITE_UNEXOS_API_URL="$VITE_UNEXOS_API_URL" VITE_SUPERSET_URL="$VITE_SUPERSET_URL" \
-    VITE_UNEXOS_VERSION="$VERSION" pnpm exec vue-tsc -b && \
-    VITE_UNEXOS_API_URL="$VITE_UNEXOS_API_URL" VITE_SUPERSET_URL="$VITE_SUPERSET_URL" \
-    VITE_UNEXOS_VERSION="$VERSION" pnpm exec vite build
+RUN VITE_UNEXOS_API_URL="$VITE_UNEXOS_API_URL" VITE_APP_GATEWAY_URL="$VITE_APP_GATEWAY_URL" \
+    VITE_SUPERSET_URL="$VITE_SUPERSET_URL" VITE_UNEXOS_VERSION="$VERSION" pnpm exec vue-tsc -b && \
+    VITE_UNEXOS_API_URL="$VITE_UNEXOS_API_URL" VITE_APP_GATEWAY_URL="$VITE_APP_GATEWAY_URL" \
+    VITE_SUPERSET_URL="$VITE_SUPERSET_URL" VITE_UNEXOS_VERSION="$VERSION" pnpm exec vite build
 
 # ── runtime: layer onto the permanent base ────────────────────────────────────
 ARG BASE_IMAGE=mehdishokohi/surfstat-base:latest
@@ -69,8 +84,9 @@ ARG VERSION
 USER root
 
 # Product bits.
-COPY --from=api-build  /out/unexos-api   /opt/unexos/unexos-api
-COPY --from=wapp-build /src/dist          /srv/unexos-www
+COPY --from=api-build         /out/unexos-api         /opt/unexos/unexos-api
+COPY --from=app-gateway-build /out/inflow-app-gateway /opt/unexos/inflow-app-gateway
+COPY --from=wapp-build        /src/dist               /srv/unexos-www
 
 # Packaging: the panel nginx config REPLACES the base's superset-only one; the
 # supervisor program file is dropped into the base's include dir; the scripts run
@@ -79,9 +95,10 @@ COPY getting-started/docker/unexos/nginx-unexos.conf      /etc/nginx/conf.d/supe
 COPY getting-started/docker/unexos/supervisor-unexos.conf /etc/supervisor/conf.d/unexos.conf
 COPY getting-started/docker/unexos/unexos-db.sh \
      getting-started/docker/unexos/run-unexos.sh \
+     getting-started/docker/unexos/run-app-gateway.sh \
      getting-started/docker/unexos/entrypoint.sh \
      /opt/unexos/
-RUN chmod +x /opt/unexos/*.sh /opt/unexos/unexos-api
+RUN chmod +x /opt/unexos/*.sh /opt/unexos/unexos-api /opt/unexos/inflow-app-gateway
 
 # The release this image was built from, readable without starting anything:
 #   docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' <image>
@@ -101,9 +118,14 @@ ENV UNEXOS_VERSION=${VERSION} \
     UNEXOS_CORS_ORIGINS= \
     FLOMORPHIC_URL= \
     FLOMORPHIC_JWT_SECRET= \
-    INFRA_HOST=
+    INFRA_HOST= \
+    APP_GATEWAY_PORT=8095 \
+    APP_GATEWAY_DATABASE_PATH= \
+    APP_GATEWAY_CORS_ORIGINS=* \
+    APP_GATEWAY_HTTP_TIMEOUT_SEC=20 \
+    FLOMORPHIC_HOOK_ALLOW_IP=127.0.0.1,::1
 
-# 80 = the Unexos panel (nginx: wapp + /api) · 8088 = Superset (direct/admin)
+# 80 = the Unexos panel (nginx: wapp + /api + /app-gateway) · 8088 = Superset
 EXPOSE 80/tcp 8088/tcp
 
 ENTRYPOINT ["/opt/unexos/entrypoint.sh"]

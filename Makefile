@@ -70,10 +70,22 @@ LOCAL_BUILDER ?= default
 # Contexts + Dockerfiles.
 #  base:    context is docker/ (Dockerfile.base COPYs base/*)
 #  product: context is the UnexosProject root (the parent of this repo) so the
-#           sibling unexos-api / unexos-wapp checkouts can be COPYed
+#           sibling unexos-api, unexos-wapp, and inflow-app-gateway checkouts
+#           can be COPYed
 BASE_DOCKERFILE    := docker/Dockerfile.base
 PRODUCT_DOCKERFILE := docker/Dockerfile.unexos
 PRODUCT_CONTEXT    := ..
+
+# inflow-app-gateway source for the product image. Prefer a sibling under
+# UnexosProject; else the usual Inflowenger checkout (../../inflow-app-gateway).
+# Override: make build APP_GATEWAY_CONTEXT=/path/to/inflow-app-gateway
+ifeq ($(origin APP_GATEWAY_CONTEXT),undefined)
+  _gw_sibling := $(wildcard $(PRODUCT_CONTEXT)/inflow-app-gateway)
+  _gw_inflowenger := $(wildcard $(PRODUCT_CONTEXT)/../../inflow-app-gateway)
+  APP_GATEWAY_CONTEXT := $(or $(_gw_sibling),$(_gw_inflowenger))
+endif
+APP_GATEWAY_CONTEXT := $(abspath $(APP_GATEWAY_CONTEXT))
+APP_GATEWAY_CTX_ARG := --build-context app-gateway=$(APP_GATEWAY_CONTEXT)
 
 BUILDX       := docker buildx build $(if $(BUILDER),--builder $(BUILDER),)
 BUILDX_LOCAL := docker buildx build --builder $(LOCAL_BUILDER)
@@ -88,7 +100,7 @@ PRODUCT_ARGS := --build-arg BASE_IMAGE=$(BASE_IMAGE) \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help version check-version check-base-version check-arm64 login builder binfmt \
+.PHONY: help version check-version check-base-version check-app-gateway check-arm64 login builder binfmt \
 	base-build base-docker-amd64 base-docker-arm64 base-docker \
 	base-push-amd64 base-push-arm64 base-push base-release \
 	build run stop \
@@ -113,6 +125,13 @@ check-version:
 	@test -n "$(VERSION)" || { printf 'VERSION is empty — set it or pass VERSION=v0.1.0\n'; exit 1; }
 check-base-version:
 	@test -n "$(BASE_VERSION)" || { printf 'BASE_VERSION is empty — set it or pass BASE_VERSION=v2\n'; exit 1; }
+
+check-app-gateway:
+	@test -f "$(APP_GATEWAY_CONTEXT)/go.mod" || { \
+	  printf 'inflow-app-gateway not found.\n'; \
+	  printf '  clone it next to unexos-api under UnexosProject, or set:\n'; \
+	  printf '    APP_GATEWAY_CONTEXT=/path/to/inflow-app-gateway\n'; \
+	  exit 1; }
 
 # arm64 on an amd64 host is emulated, and the emulators aren't registered by
 # default — without them buildx fails with "exec format error" minutes in.
@@ -165,8 +184,8 @@ base-release: base-push ## Publish base BASE_VERSION + latest (multi-arch manife
 
 # ── product image (FROM the base) ─────────────────────────────────────────────
 
-build: ## Build the product for this host as LOCAL_IMAGE (layers on published surfstat-base)
-	$(BUILDX_LOCAL) $(NO_CACHE) --build-arg BASE_IMAGE=$(BASE_IMAGE) \
+build: check-app-gateway ## Build the product for this host as LOCAL_IMAGE (layers on published surfstat-base)
+	$(BUILDX_LOCAL) $(NO_CACHE) $(APP_GATEWAY_CTX_ARG) --build-arg BASE_IMAGE=$(BASE_IMAGE) \
 		--build-arg VERSION=$(VERSION) \
 		$(if $(IMAGE_GOPROXY),--build-arg GOPROXY=$(IMAGE_GOPROXY),) \
 		-f $(PRODUCT_DOCKERFILE) -t $(LOCAL_IMAGE) --load $(PRODUCT_CONTEXT)
@@ -183,19 +202,19 @@ run: ## Run the local product image on PORT, standalone (no FloMorphic wired in)
 stop: ## Stop the container `run` started
 	-docker rm -f unexos-local
 
-docker-amd64: check-version
-	$(BUILDX) $(NO_CACHE) $(PRODUCT_ARGS) --platform linux/amd64 -f $(PRODUCT_DOCKERFILE) \
+docker-amd64: check-version check-app-gateway
+	$(BUILDX) $(NO_CACHE) $(PRODUCT_ARGS) $(APP_GATEWAY_CTX_ARG) --platform linux/amd64 -f $(PRODUCT_DOCKERFILE) \
 		-t $(IMAGE_NAME):$(VERSION)-amd64 --load $(PRODUCT_CONTEXT)
-docker-arm64: check-version check-arm64
-	$(BUILDX) $(NO_CACHE) $(PRODUCT_ARGS) --platform linux/arm64 -f $(PRODUCT_DOCKERFILE) \
+docker-arm64: check-version check-app-gateway check-arm64
+	$(BUILDX) $(NO_CACHE) $(PRODUCT_ARGS) $(APP_GATEWAY_CTX_ARG) --platform linux/arm64 -f $(PRODUCT_DOCKERFILE) \
 		-t $(IMAGE_NAME):$(VERSION)-arm64 --load $(PRODUCT_CONTEXT)
 docker: docker-amd64 docker-arm64 ## Build both product arches locally, push nothing
 
-docker-push-amd64: check-version
-	$(BUILDX) $(NO_CACHE) $(PRODUCT_ARGS) --platform linux/amd64 -f $(PRODUCT_DOCKERFILE) \
+docker-push-amd64: check-version check-app-gateway
+	$(BUILDX) $(NO_CACHE) $(PRODUCT_ARGS) $(APP_GATEWAY_CTX_ARG) --platform linux/amd64 -f $(PRODUCT_DOCKERFILE) \
 		-t $(IMAGE_NAME):$(VERSION)-amd64 --push $(PRODUCT_CONTEXT)
-docker-push-arm64: check-version check-arm64
-	$(BUILDX) $(NO_CACHE) $(PRODUCT_ARGS) --platform linux/arm64 -f $(PRODUCT_DOCKERFILE) \
+docker-push-arm64: check-version check-app-gateway check-arm64
+	$(BUILDX) $(NO_CACHE) $(PRODUCT_ARGS) $(APP_GATEWAY_CTX_ARG) --platform linux/arm64 -f $(PRODUCT_DOCKERFILE) \
 		-t $(IMAGE_NAME):$(VERSION)-arm64 --push $(PRODUCT_CONTEXT)
 docker-push: docker-push-amd64 docker-push-arm64 ## Push both per-arch product tags
 

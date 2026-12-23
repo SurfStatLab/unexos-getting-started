@@ -121,6 +121,9 @@ services:
       # Infra container name; for an infra running on the host it is the Docker
       # gateway, never localhost (which, in here, is this container).
       INFRA_HOST: ${INFRA_HOST:-inflow-infra}
+      # App Gateway: open-app webhooks see traffic from this container on
+      # inflow_net — set FLOMORPHIC_HOOK_ALLOW_IP if FloMorphic rejects proxy calls.
+      FLOMORPHIC_HOOK_ALLOW_IP: ${FLOMORPHIC_HOOK_ALLOW_IP:-127.0.0.1,::1}
 
       # ── ArangoDB (entity relationship graph) ──────────────────────────────
       ARANGO_URL: http://arangodb:8529
