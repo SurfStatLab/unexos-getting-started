@@ -15,7 +15,7 @@
 #
 # Build (the Makefile drives it):
 #   make base-build                      # host arch, as surfstat-base:local
-#   make base-release BASE_VERSION=v2    # multi-arch, pushed to Docker Hub
+#   make base-release BASE_VERSION=v3    # multi-arch, pushed to Docker Hub
 #
 ARG SUPERSET_TAG=6.1.0
 FROM apache/superset:${SUPERSET_TAG}

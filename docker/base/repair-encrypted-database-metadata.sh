@@ -7,7 +7,7 @@
 # symptoms. Idempotent when there is nothing to clear.
 #
 # Used from bootstrap (before gunicorn) and manually:
-#   docker exec unexos /opt/superset/repair-encrypted-database-metadata.sh
+#   docker exec <container> /opt/superset/repair-encrypted-database-metadata.sh
 set -euo pipefail
 
 DB_HOST="${DB_HOST:-127.0.0.1}"
@@ -57,4 +57,4 @@ DELETE FROM tables;
 DELETE FROM dbs;
 SQL
 
-log "done — Unexos will re-provision the Unexos Postgres connection on API start"
+log "done — the product API will re-provision database connections on start"

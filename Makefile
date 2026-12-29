@@ -31,7 +31,7 @@
 # The product image version. Bump per release.
 VERSION      ?= v0.1.0
 # The base image version. Bump only when the base actually changes.
-BASE_VERSION ?= v2
+BASE_VERSION ?= v3
 
 IMAGE_NAME      := mehdishokohi/unexos
 BASE_IMAGE_NAME := mehdishokohi/surfstat-base
@@ -124,7 +124,7 @@ version: ## Print the versions and the tags a release would push
 check-version:
 	@test -n "$(VERSION)" || { printf 'VERSION is empty — set it or pass VERSION=v0.1.0\n'; exit 1; }
 check-base-version:
-	@test -n "$(BASE_VERSION)" || { printf 'BASE_VERSION is empty — set it or pass BASE_VERSION=v2\n'; exit 1; }
+	@test -n "$(BASE_VERSION)" || { printf 'BASE_VERSION is empty — set it or pass BASE_VERSION=v3\n'; exit 1; }
 
 check-app-gateway:
 	@test -f "$(APP_GATEWAY_CONTEXT)/go.mod" || { \
