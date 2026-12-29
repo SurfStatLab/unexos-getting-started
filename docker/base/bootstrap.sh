@@ -59,6 +59,25 @@ run_superset "superset fab create-admin \
 log "superset init (roles + permissions)"
 run_superset "superset init"
 
+# --- 5a. encrypted analytics connections (SUPERSET_SECRET_KEY vs reused volume) ---
+# Database passwords in `dbs` are encrypted with SECRET_KEY. Reusing a persistent
+# volume after changing SUPERSET_SECRET_KEY in compose/.env leaves ciphertext the
+# running key cannot read — provisioning and chart builder then 502 with
+# "Invalid decryption key". Probe before gunicorn starts; reset connections so
+# Unexos provisioning can recreate them under the current key.
+probe_rc=0
+run_superset "python3 /opt/superset/check-encrypted-database-metadata.py" || probe_rc=$?
+case "$probe_rc" in
+    0) ;;
+    42)
+        log "SUPERSET_SECRET_KEY does not match encrypted database connections on this volume — auto-repairing metadata"
+        /opt/superset/repair-encrypted-database-metadata.sh
+        ;;
+    *)
+        log "could not probe encrypted database metadata (exit $probe_rc) — continuing"
+        ;;
+esac
+
 # --- 5b. optional example datasets/charts/dashboards (needs internet) ---
 # Loads into the metadata DB's `examples` schema; handy for testing the builder.
 # LOAD_EXAMPLES=true loads them at boot; alternatively an operator can load them

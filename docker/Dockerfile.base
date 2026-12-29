@@ -57,12 +57,14 @@ COPY base/superset_config.py base/unexos_control.py /app/pythonpath/
 # --- packaging from this repo ---
 COPY base/supervisord.conf /etc/supervisor/supervisord.conf
 COPY base/nginx-superset.conf /etc/nginx/conf.d/superset.conf
-COPY base/entrypoint.sh base/bootstrap.sh base/run-postgres.sh base/run-gate.sh /opt/superset/
+COPY base/entrypoint.sh base/bootstrap.sh base/run-postgres.sh base/run-gate.sh \
+     base/repair-encrypted-database-metadata.sh base/check-encrypted-database-metadata.py \
+     /opt/superset/
 
 # The include dir supervisord reads (base/supervisord.conf points here) so images
 # built FROM this one can drop extra programs without rewriting the config.
 RUN mkdir -p /opt/superset/tls /var/lib/superset /etc/supervisor/conf.d && \
-    chmod +x /opt/superset/*.sh
+    chmod +x /opt/superset/*.sh /opt/superset/check-encrypted-database-metadata.py
 
 # --- shared configuration (override any of these at `docker run -e ...`) ---
 ENV SUPERSET_CONFIG_PATH=/app/pythonpath/superset_config.py \
