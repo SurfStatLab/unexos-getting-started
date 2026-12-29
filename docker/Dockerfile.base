@@ -50,9 +50,10 @@ RUN apt-get update -y -q && \
     rm -f /etc/nginx/sites-enabled/default
 
 # --- Superset config (loaded via SUPERSET_CONFIG_PATH) ---
-# unexos_control.py sits alongside it on PYTHONPATH; superset_config imports it
-# from FLASK_APP_MUTATOR to mount the admin-only Unexos control blueprint.
-COPY base/superset_config.py base/unexos_control.py /app/pythonpath/
+# Installed as unexos_control.py on PYTHONPATH (source file keeps the shared
+# surfstat_control.py name); superset_config imports it from FLASK_APP_MUTATOR.
+COPY base/superset_config.py /app/pythonpath/
+COPY base/surfstat_control.py /app/pythonpath/unexos_control.py
 
 # --- packaging from this repo ---
 COPY base/supervisord.conf /etc/supervisor/supervisord.conf
