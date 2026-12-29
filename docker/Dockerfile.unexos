@@ -96,6 +96,7 @@ COPY getting-started/docker/unexos/supervisor-unexos.conf /etc/supervisor/conf.d
 COPY getting-started/docker/unexos/unexos-db.sh \
      getting-started/docker/unexos/run-unexos.sh \
      getting-started/docker/unexos/run-app-gateway.sh \
+     getting-started/docker/unexos/repair-superset-metadata.sh \
      getting-started/docker/unexos/entrypoint.sh \
      /opt/unexos/
 RUN chmod +x /opt/unexos/*.sh /opt/unexos/unexos-api /opt/unexos/inflow-app-gateway
