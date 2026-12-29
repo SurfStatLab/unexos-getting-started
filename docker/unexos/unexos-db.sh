@@ -3,7 +3,7 @@
 # unexos-db — one-shot (run once per boot by supervisord, priority 150).
 #
 # The unexos backend keeps its own state (native charts, dashboards, settings,
-# the intake/cases tables) in a `unexos` database next to Superset's `superset`
+# governance/analytics tables) in a `unexos` database next to Superset's `superset`
 # database in the same internal Postgres. The backend CREATEs its tables on boot,
 # but it cannot create its own role/database — so do that here first.
 #
