@@ -71,7 +71,9 @@ case "$probe_rc" in
     0) ;;
     42)
         log "SUPERSET_SECRET_KEY does not match encrypted database connections on this volume — auto-repairing metadata"
-        /opt/superset/repair-encrypted-database-metadata.sh
+        if ! /opt/superset/repair-encrypted-database-metadata.sh; then
+            log "ERROR: repair-encrypted-database-metadata.sh failed — Superset database/dataset APIs will 500 until it succeeds"
+        fi
         ;;
     *)
         log "could not probe encrypted database metadata (exit $probe_rc) — continuing"

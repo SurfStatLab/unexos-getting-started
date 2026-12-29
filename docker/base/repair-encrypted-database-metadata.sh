@@ -18,17 +18,34 @@ DB_PASS="${DB_PASS:-superset}"
 
 log() { echo "[repair-encrypted-database-metadata] $*"; }
 
-psql_cmd() {
+# Prefer runuser so psql flags (e.g. -tAc) are not parsed as su options.
+# Do not splice SQL into a double-quoted su -c string — COUNT(*) breaks that path.
+psql_meta() {
   if [ "${PG_INTERNAL:-true}" = "true" ]; then
-    su postgres -c "psql -v ON_ERROR_STOP=1 -d '${DB_NAME}' $*"
+    if command -v runuser >/dev/null 2>&1; then
+      runuser -u postgres -- psql -v ON_ERROR_STOP=1 -d "$DB_NAME" "$@"
+    else
+      # Fallback: single -c string only (no raw "$@").
+      local args=()
+      local a
+      for a in "$@"; do
+        args+=("$(printf '%q' "$a")")
+      done
+      su postgres -s /bin/bash -c "psql -v ON_ERROR_STOP=1 -d $(printf '%q' "$DB_NAME") ${args[*]}"
+    fi
   else
-    PGPASSWORD="${DB_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -v ON_ERROR_STOP=1 "$@"
+    PGPASSWORD="${DB_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" \
+      -d "${DB_NAME}" -v ON_ERROR_STOP=1 "$@"
   fi
 }
 
 db_exists() {
   if [ "${PG_INTERNAL:-true}" = "true" ]; then
-    su postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'\"" | grep -q 1
+    if command -v runuser >/dev/null 2>&1; then
+      runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" | grep -q 1
+    else
+      su postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'\"" | grep -q 1
+    fi
   else
     PGPASSWORD="${DB_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d postgres -tAc \
       "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" | grep -q 1
@@ -40,14 +57,14 @@ if ! db_exists; then
   exit 0
 fi
 
-conn_count="$(psql_cmd -tAc 'SELECT COUNT(*) FROM dbs' | tr -d '[:space:]')"
+conn_count="$(psql_meta -tAc "SELECT COUNT(*) FROM dbs" | tr -d '[:space:]')"
 if [ "${conn_count:-0}" = "0" ]; then
   log "no database connections registered — nothing to clear"
   exit 0
 fi
 
 log "clearing ${conn_count} Superset database connection(s) and dataset registrations (Superset charts/dashboards are kept)"
-psql_cmd <<'SQL'
+psql_meta <<'SQL'
 DELETE FROM rls_filter_tables WHERE table_id IN (SELECT id FROM tables);
 DELETE FROM sql_metrics WHERE table_id IN (SELECT id FROM tables);
 DELETE FROM table_columns WHERE table_id IN (SELECT id FROM tables);
